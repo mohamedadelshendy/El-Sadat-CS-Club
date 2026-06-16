@@ -1,0 +1,56 @@
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // System settings (Chat Lock)
+    match /system/chatState {
+      allow read: if true;
+      allow write: if request.auth != null && isAdmin();
+    }
+
+    match /messages/{messageId} {
+      // 1. READ: Publicly readable
+      allow read: if true;
+
+      // 2. CREATE: Strict Validation
+      allow create: if request.auth != null && (
+        (isUserMessage() && (!isChatLocked() || isAdmin())) || 
+        isReactionEvent()
+      );
+
+      // 3. DELETE: Owner or Admin only
+      allow delete: if request.auth != null && (
+        resource.data.uid == request.auth.uid || 
+        isAdmin()
+      );
+
+      // 4. UPDATE: Owner only
+      allow update: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+    
+    // Helper Functions
+    function isAdmin() {
+       return request.auth.token.email == 'stem.sadat.cs@gmail.com';
+    }
+
+    function isChatLocked() {
+       return get(/databases/$(database)/documents/system/chatState).data.isLocked == true;
+    }
+
+    function isUserMessage() {
+       return request.resource.data.get('type', 'message') == 'message'
+       && request.resource.data.uid == request.auth.uid
+       && request.resource.data.keys().hasAll(['text', 'uid', 'createdAt'])
+       && request.resource.data.text is string
+       && request.resource.data.text.size() <= 3000
+       && request.resource.data.get('isSystem', false) == false;
+    }
+
+    function isReactionEvent() {
+       return request.resource.data.get('type', '') == 'reaction_event'
+       && request.resource.data.uid == request.auth.uid
+       && request.resource.data.keys().hasAll(['emoji', 'action'])
+       && request.resource.data.emoji is string
+       && (request.resource.data.action == 'add' || request.resource.data.action == 'remove');
+    }
+  }
+}
+
